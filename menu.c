@@ -70,6 +70,10 @@ void frame(u32 hook) {
         if (down & 0x0004) CURSOR = (CURSOR + 1) % ITEMS;         /* down */
         if (down & 0x0800) toggle(CURSOR);                        /* A */
     }
+    if (OPEN) {                 /* 裏のゲームにボタンを渡さない */
+        *(volatile u16 *)0x80345162 = 0;   /* 押している */
+        *(volatile u16 *)0x80345166 = 0;   /* 押した瞬間 */
+    }
     u32 cur = REG(0x8016FB58);
     if (cur && (cur >> 26) != 18) {
         REG(0x80001660) = cur;
@@ -96,9 +100,12 @@ static void pixel(volatile u16 *fb, int x, int y, u32 c) {
     fb[y * 608 + x] = (u16)(((c >> 8) & 0xFF00) | ((x & 1) ? (c & 0xFF) : ((c >> 8) & 0xFF)));
 }
 static void rect(volatile u16 *fb, int x0, int y0, int w, int h, u32 c) {
+    /* x0 と w は偶数。2ドットまとめて書いて速くする */
+    u32 y8 = c >> 16, uu = (c >> 8) & 0xFF, vv = c & 0xFF;
+    u32 two = (y8 << 24) | (uu << 16) | (y8 << 8) | vv;
     for (int y = y0; y < y0 + h; y++)
-        for (int x = x0; x < x0 + w; x++)
-            pixel(fb, x, y, c);
+        for (int x = x0; x < x0 + w; x += 2)
+            *(volatile u32 *)&fb[y * 608 + x] = two;
 }
 static void text(volatile u16 *fb, const char *s, int len, int x0, int y0, u32 c) {
     for (int i = 0; i < len && s[i]; i++) {
@@ -116,7 +123,7 @@ void draw(u32 dest) {
     LASTFB = dest;
     if (!OPEN || !last) return;
     volatile u16 *fb = (volatile u16 *)last;
-    const int left = 48, top = 70, w = 256, h = 58 + ITEMS * 20;
+    const int left = 48, top = 150, w = 256, h = 58 + ITEMS * 20;
 
     rect(fb, left - 4, top - 4, w + 8, h + 8, WHITE);            /* 枠 */
     rect(fb, left, top, w, h, BG);
