@@ -1,4 +1,4 @@
-name: menu
+name: menu-fly
 on: [push, workflow_dispatch]
 jobs:
   menu:
@@ -17,8 +17,9 @@ jobs:
           { printf '\x00\xD0\xC0\xDE\x00\xD0\xC0\xDE\xC0\x00\x00\x00'
             printf "$(printf '%08x' $N | sed 's/../\\x&/g')"
             cat menu.bin
+            printf "$(tr -d ' \r\n' < fly.txt | sed 's/../\\x&/g')"
             printf '\xF0\x00\x00\x00\x00\x00\x00\x00'; } > RMCJ01.gct
       - uses: actions/upload-artifact@v4
         with:
-          name: menu-gct
+          name: menu-fly-gct
           path: RMCJ01.gct
