@@ -10,7 +10,8 @@ jobs:
         run: |
           P=$DEVKITPRO/devkitPPC/bin/powerpc-eabi
           $P-gcc -mcpu=750 -meabi -msdata=none -O2 -ffreestanding -fno-jump-tables -nostdlib -Wl,-Ttext=0,-e,0 start.s menu.c -o menu.elf
-          $P-objcopy -O binary menu.elf menu.bin
+          $P-objcopy -O binary -j .text menu.elf menu.bin
+          test "$(head -c4 menu.bin | od -An -tx1 | tr -d ' ')" = 9421ff60
           N=$(( ($(stat -c%s menu.bin)+7)/8 ))
           truncate -s $((N*8)) menu.bin
           { printf '\x00\xD0\xC0\xDE\x00\xD0\xC0\xDE\xC0\x00\x00\x00'
