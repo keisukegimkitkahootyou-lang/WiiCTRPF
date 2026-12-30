@@ -45,10 +45,29 @@ void draw(u32 dest) {
     if (!(REG(0x80001640) & 1)) return;
     if (last < 0x80000000 || last >= 0x94000000 || (last & 31)) return;
     volatile u16 *fb = (u16 *)last;
+    const u32 F = 0x3F0F4210;
 
     for (int y = TOP; y < TOP + 90; y++)
         for (int x = 64; x < 208; x++)
             fb[y * 608 + x] = 0x1080;
 
-    ch(fb, 0b011101000110000100001000101110, 80, TOP + 14);   /* C */
-    ch(fb, 0b1111
+    ch(fb, 0x1D18422E, 80, TOP + 14);   /* C */
+    ch(fb, 0x3E421084, 98, TOP + 14);   /* T */
+    ch(fb, 0x3D1F5251, 116, TOP + 14);  /* R */
+    ch(fb, 0x3D18FA10, 134, TOP + 14);  /* P */
+    ch(fb, F, 152, TOP + 14);
+    ch(fb, F, 80, TOP + 54);
+    ch(fb, 0x2108421F, 98, TOP + 54);   /* L */
+    ch(fb, 0x22A21084, 116, TOP + 54);  /* Y */
+    ch(fb, 0x1D18C62E, 144, TOP + 54);  /* O */
+    if (*(volatile u16 *)0x80001630 == 1) {
+        ch(fb, 0x239ACE31, 162, TOP + 54);  /* N */
+    } else {
+        ch(fb, F, 162, TOP + 54);
+        ch(fb, F, 180, TOP + 54);
+    }
+
+    for (int y = TOP; y < TOP + 90; y++)
+        for (int x = 64; x < 208; x += 16)
+            __asm__ volatile("dcbf 0,%0" :: "r"(&fb[y * 608 + x]) : "memory");
+}
