@@ -45,7 +45,7 @@ void draw(u32 dest) {
     volatile u16 *fb = (u16 *)last;
 
     for (int y = TOP; y < TOP + 90; y++)
-        for (int x = 64; x < 192; x++)
+        for (int x = 64; x < 208; x++)
             fb[y * 608 + x] = 0x1080;
 
     ch(fb, 0b011101000110000100001000101110, 80, TOP + 14);   /* C */
@@ -65,6 +65,7 @@ void draw(u32 dest) {
     }
 
     for (int y = TOP; y < TOP + 90; y++)
-        for (int x = 64; x < 192; x += 16)
+        for (int x = 64; x < 208; x += 16)
             __asm__ volatile("dcbf 0,%0" :: "r"(&fb[y * 608 + x]) : "memory");
 }
+208
