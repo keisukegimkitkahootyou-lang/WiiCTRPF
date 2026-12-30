@@ -1,6 +1,7 @@
 typedef unsigned int u32;
 typedef unsigned short u16;
 #define REG(a) (*(volatile u32 *)(a))
+#define TOP 260
 
 static void sync_code(u32 a) {
     __asm__ volatile("dcbst 0,%0; sync; icbi 0,%0; sync; isync" :: "r"(a) : "memory");
@@ -25,25 +26,34 @@ void frame(u32 hook) {
     }
 }
 
-static void px(int x, int y, u32 c) {
-    REG(0xC8000000 | (y << 12) | (x << 2)) = c;
-}
-static void ch(u32 g, int x0, int y0) {
-    for (int y = 0; y < 14; y++)
-        for (int x = 0; x < 10; x++)
-            px(x0 + x, y0 + y,
-               (g >> (29 - (y / 2 * 5 + x / 2))) & 1 ? 0xFFFFFFFF : 0xFF101018);
+static void ch(volatile u16 *fb, u32 g, int x0, int y0) {
+    for (int y = 0; y < 18; y++)
+        for (int x = 0; x < 15; x++)
+            if ((g >> (29 - (y / 3 * 5 + x / 3))) & 1)
+                fb[(y0 + y) * 608 + x0 + x] = 0xEB80;
 }
 
-void draw(void) {
+void draw(u32 dest) {
+    u32 last = REG(0x80001650);   /* 1つ前に完成した画面 */
+    REG(0x80001650) = dest;
     if (!(REG(0x80001640) & 1)) return;
+    if (last < 0x80000000 || last >= 0x94000000 || (last & 31)) return;
+    volatile u16 *fb = (u16 *)last;
 
-    ch(0b011101000110000100001000101110, 66, 85);   /* C */
-    ch(0b111110010000100001000010000100, 78, 85);   /* T */
-    ch(0b111101000111110101001001010001, 90, 85);   /* R */
-    ch(0b111101000110001111101000010000, 102, 85);  /* P */
-    ch(0b111111000011110100001000010000, 114, 85);  /* F */
-    ch(0b111111000011110100001000010000, 66, 106);  /* F */
-    ch(0b100001000010000100001000011111, 78, 106);  /* L */
-    ch(0b100010101000100001000010000100, 90, 106);  /* Y */
+    for (int y = TOP; y < TOP + 90; y++)
+        for (int x = 64; x < 192; x++)
+            fb[y * 608 + x] = 0x1080;
+
+    ch(fb, 0b011101000110000100001000101110, 80, TOP + 14);   /* C */
+    ch(fb, 0b111110010000100001000010000100, 98, TOP + 14);   /* T */
+    ch(fb, 0b111101000111110101001001010001, 116, TOP + 14);  /* R */
+    ch(fb, 0b111101000110001111101000010000, 134, TOP + 14);  /* P */
+    ch(fb, 0b111111000011110100001000010000, 152, TOP + 14);  /* F */
+    ch(fb, 0b111111000011110100001000010000, 80, TOP + 54);   /* F */
+    ch(fb, 0b100001000010000100001000011111, 98, TOP + 54);   /* L */
+    ch(fb, 0b100010101000100001000010000100, 116, TOP + 54);  /* Y */
+
+    for (int y = TOP; y < TOP + 90; y++)
+        for (int x = 64; x < 192; x += 16)
+            __asm__ volatile("dcbf 0,%0" :: "r"(&fb[y * 608 + x]) : "memory");
 }
