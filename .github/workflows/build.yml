@@ -10,8 +10,7 @@ jobs:
         run: |
           P=$DEVKITPRO/devkitPPC/bin/powerpc-eabi
           printf "SECTIONS { . = 0x800028C8; .all : { *(.text*) *(.rodata*) *(.data*) *(.sdata*) *(.bss*) *(COMMON) } }" > m.ld
-          $P-gcc -mcpu=750 -meabi -msdata=none -Os -ffreestanding -fno-jump-tables -fno-tree-loop-distribute-patterns -nostdlib -Wl,-T,m.ld,-e,0x800028C8 start.s menu.c -o menu.elf
-          $P-objcopy -O binary -j .all menu.elf menu.bin
+                   $P-gcc -mcpu=750 -meabi -mmultiple -msdata=none -Os -ffreestanding -fno-jump-tables -fno-tree-loop-distribute-patterns -nostdlib -Wl,-T,m.ld,-e,0x800028C8 start.s menu.c -lgcc -o menu.elf
           test "$(head -c4 menu.bin | od -An -tx1 | tr -d ' ')" = 9421ff60
           N=$(( ($(stat -c%s menu.bin)+7)/8 ))
           truncate -s $((N*8)) menu.bin
