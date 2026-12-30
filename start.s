@@ -1,10 +1,10 @@
 .text
 .globl _start
 _start:                     # 0x800095DC から毎フレーム呼ばれる
-    stwu 1,-96(1)
+    stwu 1,-160(1)
     stw 0,8(1)
     mflr 0
-    stw 0,100(1)
+    stw 0,144(1)
     mfcr 0
     stw 0,12(1)
     mfctr 0
@@ -22,10 +22,10 @@ _start:                     # 0x800095DC から毎フレーム呼ばれる
     mtctr 0
     lwz 0,12(1)
     mtcr 0
-    lwz 0,100(1)
+    lwz 0,144(1)
     mtlr 0
     lwz 0,8(1)
-    addi 1,1,96
+    addi 1,1,160
     lwz 12,0(3)             # 元の命令
     b game_return
 
