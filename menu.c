@@ -1,7 +1,32 @@
 typedef unsigned int u32;
 typedef unsigned short u16;
+typedef unsigned char u8;
 #define REG(a) (*(volatile u32 *)(a))
-#define TOP 260
+#define ITEMS 9
+#define OPEN   REG(0x80001640)
+#define PREV   REG(0x80001644)
+#define CURSOR REG(0x80001648)
+#define ON     REG(0x8000164C)
+#define LASTFB REG(0x80001650)
+#define MAGIC  REG(0x80001654)
+#define SAVE   ((volatile u32 *)0x80001680)
+
+static const struct { u32 code, val; } codes[] = {
+    {0x04581428, 0x41A2005C},
+    {0x04856094, 0x48000050},
+    {0x0422EAD4, 0x60000000},
+    {0x02534FA8, 0x00004800},
+    {0x045DE090, 0x38000000},
+    {0x04553918, 0x3880000A},
+    {0x0484F55C, 0x48000044},
+    {0x048600FC, 0x38600000},
+    {0x046BF680, 0x3BC00001},
+    {0x047F0BD4, 0x3800006A},
+    {0x0485BF80, 0x38000000},
+    {0x0087A31B, 0x00000007},
+};
+#define CODES (sizeof(codes) / sizeof(codes[0]))
+static const u8 owner[] = {0,1,2,3,4,4,4,4,5,6,7,8};
 
 static void sync_code(u32 a) {
     __asm__ volatile("dcbst 0,%0; sync; icbi 0,%0; sync; isync" :: "r"(a) : "memory");
@@ -9,18 +34,42 @@ static void sync_code(u32 a) {
 static u32 branch(u32 from, u32 to) {
     return 0x48000000 | ((to - from) & 0x03FFFFFC);
 }
+static void toggle(u32 item) {
+    u32 on = !(ON & (1u << item));
+    for (u32 i = 0; i < CODES; i++) {
+        if (owner[i] != item) continue;
+        u32 a = 0x80000000 | (codes[i].code & 0x01FFFFFF);
+        u32 type = codes[i].code >> 25;        /* 0=8bit 1=16bit 2=32bit */
+        u32 v = on ? codes[i].val : SAVE[i];
+        if (type == 0) {
+            if (on) SAVE[i] = *(volatile u8 *)a;
+            *(volatile u8 *)a = v;
+        } else if (type == 1) {
+            if (on) SAVE[i] = *(volatile u16 *)a;
+            *(volatile u16 *)a = v;
+        } else {
+            if (on) SAVE[i] = REG(a);
+            REG(a) = v;
+        }
+        sync_code(a);
+    }
+    ON ^= 1u << item;
+}
 
 void frame(u32 hook) {
+    if (MAGIC != 0x4D454E55) {
+        OPEN = PREV = CURSOR = ON = LASTFB = 0;
+        MAGIC = 0x4D454E55;
+    }
     u32 pad = *(volatile u16 *)0x80345162;
-    u32 now = pad & 0x1000;              /* － */
-    if (now && !REG(0x80001644)) REG(0x80001640) = !(REG(0x80001640) & 1);
-    REG(0x80001644) = now;
-
-    u32 a = pad & 0x0800;                /* A */
-    if (a && !REG(0x80001648) && (REG(0x80001640) & 1))
-        *(volatile u16 *)0x80001630 = (*(volatile u16 *)0x80001630 != 1);
-    REG(0x80001648) = a;
-
+    u32 down = pad & ~PREV;
+    PREV = pad;
+    if (down & 0x1000) OPEN = !OPEN;                              /* - */
+    if (OPEN) {
+        if (down & 0x0008) CURSOR = (CURSOR + ITEMS - 1) % ITEMS; /* up */
+        if (down & 0x0004) CURSOR = (CURSOR + 1) % ITEMS;         /* down */
+        if (down & 0x0800) toggle(CURSOR);                        /* A */
+    }
     u32 cur = REG(0x8016FB58);
     if (cur && (cur >> 26) != 18) {
         REG(0x80001660) = cur;
@@ -32,42 +81,44 @@ void frame(u32 hook) {
     }
 }
 
-static void ch(volatile u16 *fb, u32 g, int x0, int y0) {
-    for (int y = 0; y < 18; y++)
-        for (int x = 0; x < 15; x++)
-            if ((g >> (29 - (y / 3 * 5 + x / 3))) & 1)
-                fb[(y0 + y) * 608 + x0 + x] = 0xEB80;
+static const u16 font[26] = {0x2BED,0x6BAE,0x3923,0x6B6E,0x79A7,0x79A4,0x396B,0x5BED,0x7497,0x126A,0x5BAD,0x4927,0x5FED,0x6B6D,0x2B6A,0x6BA4,0x2B73,0x6BAD,0x388E,0x7492,0x5B6F,0x5B6A,0x5BFD,0x5AAD,0x5A92,0x72A7};
+static const char names[ITEMS][12] = {"NO INK","EARLY PAUSE","SHINY","NO LAKITU","BATTLE CARS","CANNON","NAME TAG","ALL TIMES","COIN WALL"};
+
+static void text(volatile u16 *fb, const char *s, int len, int x0, int y0) {
+    for (int i = 0; i < len && s[i]; i++) {
+        if (s[i] < 'A') continue;
+        u32 g = font[s[i] - 'A'];
+        for (int y = 0; y < 15; y++)
+            for (int x = 0; x < 9; x++)
+                if ((g >> (14 - (y / 3 * 3 + x / 3))) & 1)
+                    fb[(y0 + y) * 608 + x0 + i * 12 + x] = 0xEB80;
+    }
 }
 
 void draw(u32 dest) {
-    u32 last = REG(0x80001650);
-    REG(0x80001650) = dest;
-    if (!(REG(0x80001640) & 1)) return;
+    u32 last = LASTFB;
+    LASTFB = dest;
+    if (!OPEN) return;
     if (last < 0x80000000 || last >= 0x94000000 || (last & 31)) return;
     volatile u16 *fb = (u16 *)last;
-    const u32 F = 0x3F0F4210;
+    const int top = 90, h = 40 + ITEMS * 18;
 
-    for (int y = TOP; y < TOP + 90; y++)
-        for (int x = 64; x < 208; x++)
+    for (int y = top; y < top + h; y++)
+        for (int x = 64; x < 288; x++)
             fb[y * 608 + x] = 0x1080;
 
-    ch(fb, 0x1D18422E, 80, TOP + 14);   /* C */
-    ch(fb, 0x3E421084, 98, TOP + 14);   /* T */
-    ch(fb, 0x3D1F5251, 116, TOP + 14);  /* R */
-    ch(fb, 0x3D18FA10, 134, TOP + 14);  /* P */
-    ch(fb, F, 152, TOP + 14);
-    ch(fb, F, 80, TOP + 54);
-    ch(fb, 0x2108421F, 98, TOP + 54);   /* L */
-    ch(fb, 0x22A21084, 116, TOP + 54);  /* Y */
-    ch(fb, 0x1D18C62E, 144, TOP + 54);  /* O */
-    if (*(volatile u16 *)0x80001630 == 1) {
-        ch(fb, 0x239ACE31, 162, TOP + 54);  /* N */
-    } else {
-        ch(fb, F, 162, TOP + 54);
-        ch(fb, F, 180, TOP + 54);
+    text(fb, "CTRPF", 5, 80, top + 10);
+    for (u32 i = 0; i < ITEMS; i++) {
+        int y = top + 32 + i * 18;
+        if (i == CURSOR)
+            for (int k = 0; k < 8; k++)
+                for (int x = 0; x < 8; x++)
+                    fb[(y + 2 + k) * 608 + 68 + x] = 0xEB80;
+        text(fb, names[i], 12, 80, y);
+        text(fb, (ON & (1u << i)) ? "ON" : "OFF", 3, 236, y);
     }
 
-    for (int y = TOP; y < TOP + 90; y++)
-        for (int x = 64; x < 208; x += 16)
+    for (int y = top; y < top + h; y++)
+        for (int x = 64; x < 288; x += 16)
             __asm__ volatile("dcbf 0,%0" :: "r"(&fb[y * 608 + x]) : "memory");
 }
