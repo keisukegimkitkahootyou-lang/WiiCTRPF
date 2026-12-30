@@ -1,19 +1,34 @@
 .text
-    stwu 1,-160(1)
+.globl _start
+_start:                     # 0x800095DC から毎フレーム呼ばれる
+    stwu 1,-96(1)
     stw 0,8(1)
     mflr 0
-    stw 0,128(1)
-    stmw 3,12(1)
-    bl 1f
-1:  mflr 3
-    addi 3,3,hook-1b
+    stw 0,100(1)
+    mfcr 0
+    stw 0,12(1)
+    mfctr 0
+    stw 0,16(1)
+    mfxer 0
+    stw 0,20(1)
+    stmw 3,24(1)
+    lis 3,hook@ha
+    addi 3,3,hook@l
     bl frame
-    lwz 0,128(1)
+    lmw 3,24(1)
+    lwz 0,20(1)
+    mtxer 0
+    lwz 0,16(1)
+    mtctr 0
+    lwz 0,12(1)
+    mtcr 0
+    lwz 0,100(1)
     mtlr 0
-    lmw 3,12(1)
     lwz 0,8(1)
-    addi 1,1,160
-    blr
+    addi 1,1,96
+    lwz 12,0(3)             # 元の命令
+    b game_return
+
 hook:
     stwu 1,-160(1)
     stw 0,8(1)
