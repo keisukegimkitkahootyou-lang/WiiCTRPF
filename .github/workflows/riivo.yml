@@ -8,7 +8,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-powerpc-linux-gnu
       - run: |
           CC=powerpc-linux-gnu-gcc
-          F="-mcpu=750 -msoft-float -mbig -mno-sdata -mmultiple -ffreestanding -fno-pie -fno-builtin -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -Os"
+          F="-mcpu=750 -msoft-float -mbig -mno-sdata -mmultiple -ffreestanding -fno-pie -fno-builtin -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -O2"
           $CC $F -c start.s -o start.o
           $CC $F -c menu.c -o menu.o
           cat > link.ld <<'LD'
