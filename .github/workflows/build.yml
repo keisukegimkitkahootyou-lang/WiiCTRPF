@@ -1,0 +1,18 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkitppc
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          $DEVKITPRO/devkitPPC/bin/powerpc-eabi-g++ main.cpp -o boot.elf \
+            -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float \
+            -I$DEVKITPRO/libogc/include -L$DEVKITPRO/libogc/lib/wii \
+            -lwiiuse -lbte -logc -lm
+          $DEVKITPRO/tools/bin/elf2dol boot.elf boot.dol
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boot
+          path: boot.dol
