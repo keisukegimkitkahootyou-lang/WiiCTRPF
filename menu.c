@@ -83,7 +83,6 @@ void frame(u32 hook) {
 
 static const u16 font[26] = {0x2BED,0x6BAE,0x3923,0x6B6E,0x79A7,0x79A4,0x396B,0x5BED,0x7497,0x126A,0x5BAD,0x4927,0x5FED,0x6B6D,0x2B6A,0x6BA4,0x2B73,0x6BAD,0x388E,0x7492,0x5B6F,0x5B6A,0x5BFD,0x5AAD,0x5A92,0x72A7};
 static const char names[ITEMS][12] = {"NO INK","EARLY PAUSE","SHINY","NO LAKITU","BATTLE CARS","CANNON","NAME TAG","ALL TIMES","COIN WALL"};
-
 static void text(volatile u16 *fb, const char *s, int len, int x0, int y0) {
     for (int i = 0; i < len && s[i]; i++) {
         if (s[i] < 'A') continue;
@@ -99,8 +98,7 @@ void draw(u32 dest) {
     u32 last = LASTFB;
     LASTFB = dest;
     if (!OPEN) return;
-    if (last < 0x80000000 || last >= 0x94000000 || (last & 31)) return;
-    volatile u16 *fb = (u16 *)last;
+        if (!last) return;volatile u16 *fb = (u16 *)last;
     const int top = 90, h = 40 + ITEMS * 18;
 
     for (int y = top; y < top + h; y++)
