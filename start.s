@@ -1,0 +1,25 @@
+.section .start,"ax"
+    stwu 1,-96(1)
+    stw 0,8(1)
+    stmw 3,12(1)
+    mflr 0
+    stw 0,60(1)
+    mfcr 0
+    stw 0,64(1)
+    mfctr 0
+    stw 0,68(1)
+    mfxer 0
+    stw 0,72(1)
+    bl frame
+    lwz 0,72(1)
+    mtxer 0
+    lwz 0,68(1)
+    mtctr 0
+    lwz 0,64(1)
+    mtcr 0
+    lwz 0,60(1)
+    mtlr 0
+    lmw 3,12(1)
+    lwz 0,8(1)
+    addi 1,1,96
+    blr
