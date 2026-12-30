@@ -83,40 +83,57 @@ void frame(u32 hook) {
 
 static const u16 font[26] = {0x2BED,0x6BAE,0x3923,0x6B6E,0x79A7,0x79A4,0x396B,0x5BED,0x7497,0x126A,0x5BAD,0x4927,0x5FED,0x6B6D,0x2B6A,0x6BA4,0x2B73,0x6BAD,0x388E,0x7492,0x5B6F,0x5B6A,0x5BFD,0x5AAD,0x5A92,0x72A7};
 static const char names[ITEMS][12] = {"NO INK","EARLY PAUSE","SHINY","NO LAKITU","BATTLE CARS","CANNON","NAME TAG","ALL TIMES","COIN WALL"};
-static void text(volatile u16 *fb, const char *s, int len, int x0, int y0) {
+/* 色は 0xYYUUVV */
+#define BG     0x1E9673
+#define TITLE  0xD21092
+#define SELECT 0x50C864
+#define WHITE  0xEB8080
+#define GRAY   0x788080
+#define GREEN  0x913622
+#define BLACK  0x108080
+
+static void pixel(volatile u16 *fb, int x, int y, u32 c) {
+    fb[y * 608 + x] = (u16)(((c >> 8) & 0xFF00) | ((x & 1) ? (c & 0xFF) : ((c >> 8) & 0xFF)));
+}
+static void rect(volatile u16 *fb, int x0, int y0, int w, int h, u32 c) {
+    for (int y = y0; y < y0 + h; y++)
+        for (int x = x0; x < x0 + w; x++)
+            pixel(fb, x, y, c);
+}
+static void text(volatile u16 *fb, const char *s, int len, int x0, int y0, u32 c) {
     for (int i = 0; i < len && s[i]; i++) {
-        if (s[i] < 'A') continue;
+        if (s[i] < 'A' || s[i] > 'Z') continue;
         u32 g = font[s[i] - 'A'];
         for (int y = 0; y < 15; y++)
             for (int x = 0; x < 9; x++)
                 if ((g >> (14 - (y / 3 * 3 + x / 3))) & 1)
-                    fb[(y0 + y) * 608 + x0 + i * 12 + x] = 0xEB80;
+                    pixel(fb, x0 + i * 12 + x, y0 + y, c);
     }
 }
 
 void draw(u32 dest) {
     u32 last = LASTFB;
     LASTFB = dest;
-    if (!OPEN) return;
-        if (!last) return;volatile u16 *fb = (u16 *)last;
-    const int top = 90, h = 40 + ITEMS * 18;
+    if (!OPEN || !last) return;
+    volatile u16 *fb = (volatile u16 *)last;
+    const int left = 48, top = 70, w = 256, h = 58 + ITEMS * 20;
 
-    for (int y = top; y < top + h; y++)
-        for (int x = 64; x < 288; x++)
-            fb[y * 608 + x] = 0x1080;
+    rect(fb, left - 4, top - 4, w + 8, h + 8, WHITE);            /* 枠 */
+    rect(fb, left, top, w, h, BG);
+    rect(fb, left, top, w, 28, TITLE);
+    text(fb, "MKW MOD MENU", 12, left + 56, top + 7, BLACK);
 
-    text(fb, "CTRPF", 5, 80, top + 10);
     for (u32 i = 0; i < ITEMS; i++) {
-        int y = top + 32 + i * 18;
-        if (i == CURSOR)
-            for (int k = 0; k < 8; k++)
-                for (int x = 0; x < 8; x++)
-                    fb[(y + 2 + k) * 608 + 68 + x] = 0xEB80;
-        text(fb, names[i], 12, 80, y);
-        text(fb, (ON & (1u << i)) ? "ON" : "OFF", 3, 236, y);
+        int y = top + 34 + i * 20;
+        int on = (ON >> i) & 1;
+        if (i == CURSOR) rect(fb, left + 6, y - 2, w - 12, 19, SELECT);
+        text(fb, names[i], 12, left + 16, y, WHITE);
+        rect(fb, left + 200, y - 1, 42, 17, on ? GREEN : GRAY);  /* ON/OFFボタン */
+        text(fb, on ? "ON" : "OFF", 3, left + (on ? 209 : 203), y, BLACK);
     }
+    text(fb, "A SELECT", 8, left + 80, top + h - 19, GRAY);
 
-    for (int y = top; y < top + h; y++)
-        for (int x = 64; x < 288; x += 16)
+    for (int y = top - 4; y < top + h + 4; y++)
+        for (int x = left - 16; x < left + w + 16; x += 16)
             __asm__ volatile("dcbf 0,%0" :: "r"(&fb[y * 608 + x]) : "memory");
 }
