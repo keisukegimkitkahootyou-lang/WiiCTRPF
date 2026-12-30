@@ -1,4 +1,4 @@
-name: menu
+name: menu-v2
 on: [push, workflow_dispatch]
 jobs:
   menu:
@@ -8,17 +8,23 @@ jobs:
       - uses: actions/checkout@v4
       - shell: bash
         run: |
+          set -e
           P=$DEVKITPRO/devkitPPC/bin/powerpc-eabi
-          printf "SECTIONS { . = 0x800028C8; .all : { *(.text*) *(.rodata*) *(.data*) *(.sdata*) *(.bss*) *(COMMON) } }" > m.ld
-                           $P-gcc -mcpu=750 -meabi -mmultiple -msdata=none -Os -ffreestanding -fno-jump-tables -fno-tree-loop-distribute-patterns -nostdlib -Wl,-T,m.ld,-e,0x800028C8 start.s menu.c -lgcc -o menu.elf
+          echo "SECTIONS { . = 0x800028C8; .text : { *(.text*) *(.rodata*) *(.data*) *(.sdata*) *(.bss*) *(COMMON) } /DISCARD/ : { *(.eh_frame) *(.comment) *(.note*) *(.gnu.attributes) } }" > m.ld
+          $P-gcc -mcpu=750 -meabi -mmultiple -msdata=none -Os -ffreestanding -fno-asynchronous-unwind-tables -fno-jump-tables -fno-tree-loop-distribute-patterns -nostdlib -Wl,--build-id=none -Wl,-T,m.ld start.s menu.c -lgcc -o menu.elf
+          $P-objcopy -O binary menu.elf menu.bin
+          S=$(stat -c%s menu.bin)
+          echo "code size: $S"
+          test $S -gt 800
+          test $S -lt 1832
+          test "$(head -c4 menu.bin | od -An -tx1 | tr -d ' ')" = 9421ff60
+          N=$(( (S+7)/8 ))
           truncate -s $((N*8)) menu.bin
-          echo "code size: $((N*8)) bytes"
           { printf '\x00\xD0\xC0\xDE\x00\xD0\xC0\xDE\xC0\x00\x00\x00'
             printf "$(printf '%08x' $N | sed 's/../\\x&/g')"
             cat menu.bin
             printf '\xF0\x00\x00\x00\x00\x00\x00\x00'; } > RMCJ01.gct
-          test $(stat -c%s RMCJ01.gct) -le 1864 || { echo "GCT too big"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
-          name: menu-gct
+          name: menu-v2
           path: RMCJ01.gct
