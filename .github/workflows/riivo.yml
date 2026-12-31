@@ -8,19 +8,24 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-powerpc-linux-gnu
       - run: |
           CC=powerpc-linux-gnu-gcc
-          F="-mcpu=750 -msoft-float -mbig -mno-sdata -mmultiple -ffreestanding -fno-pie -fno-builtin -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -Os"
+          F="-mcpu=750 -msoft-float -mbig -mno-sdata -mmultiple -ffreestanding -fno-pie -fno-builtin -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -fno-jump-tables -Os"
+          L="-nostdlib -static -no-pie -Wl,--build-id=none"
+          D="/DISCARD/ : { *(.eh_frame) *(.comment) *(.note*) *(.gnu.attributes) }"
+
+          # 読み込み役
+          $CC $F -c loader.c -o loader.o
+          echo "SECTIONS { . = 0x80001800; .text : { *(.entry) *(.text*) *(.rodata*) *(.data*) *(.sdata*) *(.bss*) } $D }" > loader.ld
+          $CC $L -T loader.ld loader.o -lgcc -o loader.elf
+          powerpc-linux-gnu-objcopy -O binary loader.elf loader.bin
+
+          # 本体は2つの番地でリンクする
           $CC $F -c start.s -o start.o
           $CC $F -c menu.c -o menu.o
-          cat > link.ld <<'LD'
-          game_return = 0x800095E0;
-          SECTIONS {
-            . = 0x80001800;
-            .text : { start.o(.text) *(.text*) *(.rodata*) *(.data*) *(.sdata*) }
-            /DISCARD/ : { *(.eh_frame) *(.comment) *(.note*) *(.gnu.attributes) }
-          }
-          LD
-          $CC -nostdlib -static -no-pie -Wl,--build-id=none -T link.ld start.o menu.o -lgcc -o mod.elf
-          powerpc-linux-gnu-objcopy -O binary mod.elf code.bin
+          for n in a:0x80800000 b:0x80810000; do
+            echo "game_return = 0x800095E0; SECTIONS { . = ${n#*:}; .text : { start.o(.text) *(.text*) *(.rodata*) *(.data*) *(.sdata*) *(.bss*) *(COMMON) } $D }" > link.ld
+            $CC $L -T link.ld start.o menu.o -lgcc -o mod.elf
+            powerpc-linux-gnu-objcopy -O binary mod.elf main_${n%:*}.bin
+          done
           python3 pack.py
       - uses: actions/upload-artifact@v4
         with:
