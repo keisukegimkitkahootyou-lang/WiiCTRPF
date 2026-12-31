@@ -56,12 +56,38 @@ static void toggle(u32 item) {
     ON ^= 1u << item;
 }
 
+#define REAL   REG(0x80001658)          /* 消す前のPlayer1のボタン */
+#define KPADREAD 0x801972A0             /* 日本版のKPADRead */
+typedef int (*kpad_fn)(int, volatile u32 *, int);
+
+/* KPADReadの代わりに呼ばれる。メニュー中はゲームに渡すボタンを消す */
+static int kpad(int chan, volatile u32 *buf, int len) {
+    int n = ((kpad_fn)0x80001670)(chan, buf, len);
+    if (n > 0) {
+        if (chan == 0) REAL = buf[0];
+        if (OPEN) buf[0] = buf[1] = buf[2] = 0;   /* 押下・押した瞬間・離した瞬間 */
+    }
+    return n;
+}
+
+static void hook_kpad(void) {
+    u32 first = REG(KPADREAD);
+    if ((first >> 16) != 0x9421) return;   /* 関数の先頭でなければ触らない */
+    REG(0x80001670) = first;
+    REG(0x80001674) = branch(0x80001674, KPADREAD + 4);
+    sync_code(0x80001670);
+    sync_code(0x80001674);
+    REG(KPADREAD) = branch(KPADREAD, (u32)kpad);
+    sync_code(KPADREAD);
+}
+
 void frame(u32 hook) {
     if (MAGIC != 0x4D454E55) {
-        OPEN = PREV = CURSOR = ON = LASTFB = 0;
+        OPEN = PREV = CURSOR = ON = LASTFB = REAL = 0;
         MAGIC = 0x4D454E55;
     }
-    u32 pad = *(volatile u16 *)0x80345162;
+    hook_kpad();
+    u32 pad = (REG(KPADREAD) >> 26) == 18 ? REAL : *(volatile u16 *)0x80345162;
     u32 down = pad & ~PREV;
     PREV = pad;
     if (down & 0x1000) OPEN = !OPEN;                              /* - */
@@ -69,10 +95,6 @@ void frame(u32 hook) {
         if (down & 0x0008) CURSOR = (CURSOR + ITEMS - 1) % ITEMS; /* up */
         if (down & 0x0004) CURSOR = (CURSOR + 1) % ITEMS;         /* down */
         if (down & 0x0800) toggle(CURSOR);                        /* A */
-    }
-    if (OPEN) {                 /* 裏のゲームにボタンを渡さない */
-        *(volatile u16 *)0x80345162 = 0;   /* 押している */
-        *(volatile u16 *)0x80345166 = 0;   /* 押した瞬間 */
     }
     u32 cur = REG(0x8016FB58);
     if (cur && (cur >> 26) != 18) {
