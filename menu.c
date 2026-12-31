@@ -259,11 +259,16 @@ __attribute__((noinline)) static void rect(volatile u16 *fb, int x0, int y0, int
         for (int x = x0; x < x0 + w; x += 2)
             *(volatile u32 *)&fb[y * 608 + x] = two;
 }
-__attribute__((noinline)) static void box(volatile u16 *fb, int x, int y, int w, int h, u32 c) {   /* 枠線 */
-    rect(fb, x, y, w, 2, c);
-    rect(fb, x, y + h - 2, w, 2, c);
-    rect(fb, x, y, 2, h, c);
-    rect(fb, x + w - 2, y, 2, h, c);
+static const u8 corner[4] = {6, 4, 2, 2};
+static int inset(int j, int h) {                /* 角の丸み */
+    int d = j < h - 1 - j ? j : h - 1 - j;
+    return d < 4 ? corner[d] : 0;
+}
+__attribute__((noinline)) static void pill(volatile u16 *fb, int x, int y, int w, int h, u32 c) {
+    for (int j = 0; j < h; j++) {
+        int i = inset(j, h);
+        rect(fb, x + i, y + j, w - 2 * i, 1, c);
+    }
 }
 __attribute__((noinline)) static void textn(volatile u16 *fb, int at, int x0, int y0, int max) {
     for (const u8 *s = str + at; *s && max--; s++) {
@@ -272,7 +277,16 @@ __attribute__((noinline)) static void textn(volatile u16 *fb, int at, int x0, in
         glyph(*s - 1, rows);
         for (int y = 0; y < 16; y++)
             for (int x = 0; x < 16; x++) {
-                if ((rows[y * 3 / 4] >> (x * 3 / 4)) & 1) pixel(fb, x0 + x, y0 + y, WHITE);
+                int n = 0;
+                for (int k = 0; k < 4; k++)
+                    n += (rows[(y * 3 + (k & 2)) >> 2] >> ((x * 3 + (k & 1) * 2) >> 2)) & 1;
+                if (!n) continue;
+                volatile u16 *p = &fb[(y0 + y) * 608 + x0 + x];
+                if (n == 4) *p = 0xEB80;
+                else {                          /* ふちはなめらかに混ぜる */
+                    int bg = *p >> 8;
+                    *(volatile u8 *)p = bg + (((235 - bg) * n) >> 2);
+                }
             }
         x0 += *s <= ascii_end ? 8 : 16;
     }
@@ -282,13 +296,15 @@ static void text(volatile u16 *fb, int at, int x0, int y0) {
     textn(fb, at, x0, y0, 99);
 }
 
-#define ACCENT 0x60C0A0
-#define SELECT 0x40A890
+#define ACCENT 0x77C382
+#define SELECT 0x3CA481
+#define OFFCOL 0x508080
+#define TITLE  0x1E8880
 
 /* 背景を暗くして透けさせる */
 __attribute__((noinline)) static void shade(volatile u16 *fb, int x0, int y0, int w, int h) {
     for (int y = y0; y < y0 + h; y++)
-        for (int x = x0; x < x0 + w; x += 2) {
+        for (int x = x0 + inset(y - y0, h); x < x0 + w - inset(y - y0, h); x += 2) {
             volatile u32 *p = (volatile u32 *)&fb[y * 608 + x];
             *p = ((*p >> 1) & 0x7F7F7F7F) + 0x00400040;
         }
@@ -301,8 +317,8 @@ __attribute__((noinline)) static void cpu_page(volatile u16 *fb, int top, u32 su
     for (int row = 0; row < 12; row++) {
         int y = top + (row + 1) * 20;
         if ((u32)row == sub - 1) {
-            rect(fb, 40, y, 432, 20, SELECT);
-            box(fb, COL ? 312 : 160, y, 144, 20, WHITE);
+            pill(fb, 44, y, 424, 20, SELECT);
+            pill(fb, COL ? 312 : 160, y + 1, 144, 18, ACCENT);
         }
         if (row) text(fb, num_s[row - 1], 64, y + 2);
         else textn(fb, cpu_s[0], 48, y + 2, 2);                  /* 全員 */
@@ -324,15 +340,15 @@ void draw(u32 dest) {
     u32 cat = CAT, sub = SUB;
     int h = cat == CPUCAT ? 13 * 20 : sizes[cat] * 22;
 
-    shade(fb, 40, 94, 432, h + 36);
-    rect(fb, 40, 70, 432, 24, ACCENT);                           /* タイトルバー */
-    text(fb, S_FOOT, 48, 74);
+    shade(fb, 40, 70, 432, h + 62);
+    pill(fb, 40, 66, 432, 30, TITLE);                            /* タイトル */
+    rect(fb, 56, 92, 400, 2, ACCENT);
+    text(fb, S_FOOT, 56, 72);
     for (u32 i = 0; i < CATS; i++) {                             /* タブ */
         int x = 40 + i * 108;
-        if (i == cat) rect(fb, x, 94, 108, 22, sub ? SELECT : ACCENT);
-        text(fb, cat_s[i], x + 16, 97);
+        if (i == cat) pill(fb, x + 6, 97, 96, 22, sub ? SELECT : ACCENT);
+        text(fb, cat_s[i], x + 18, 100);
     }
-    rect(fb, 40, 116, 432, 2, ACCENT);
 
     if (cat == CPUCAT) {
         cpu_page(fb, 124, sub);
@@ -340,14 +356,18 @@ void draw(u32 dest) {
         for (int i = 0; i < sizes[cat]; i++) {
             int y = 124 + i * 22;
             u32 item = items[cat][i];
-            if ((u32)i == sub - 1) rect(fb, 40, y, 432, 22, SELECT);
-            box(fb, 48, y + 3, 18, 16, WHITE);
-            if ((ON >> item) & 1) rect(fb, 52, y + 7, 10, 8, ACCENT);
-            text(fb, item_s[item], 76, y + 3);
+            int on = (ON >> item) & 1;
+            if ((u32)i == sub - 1) {
+                pill(fb, 46, y, 420, 22, SELECT);
+                rect(fb, 52, y + 4, 4, 14, ACCENT);
+            }
+            text(fb, item_s[item], 64, y + 3);
+            pill(fb, 418, y + 4, 36, 14, on ? ACCENT : OFFCOL);  /* スイッチ */
+            pill(fb, on ? 440 : 420, y + 5, 12, 12, WHITE);
         }
     }
 
-    for (int y = 70; y < 420; y++)
+    for (int y = 62; y < 420; y++)
         for (int x = 32; x < 480; x += 16)
             __asm__ volatile("dcbf 0,%0" :: "r"(&fb[y * 608 + x]) : "memory");
 }
