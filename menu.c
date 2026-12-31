@@ -84,13 +84,14 @@ __attribute__((noinline)) static void hook_kpad(void) {
 
 #define CATS 4
 #define CPUCAT 3
-static const u8 sizes[CATS] = {4, 3, 2, 5};
+static const u8 sizes[CATS] = {4, 3, 2, 12};
 static const u8 items[CPUCAT][4] = {{0,5,8,1}, {2,4,3}, {6,7}};
 
 /* CPU設定: 0=そのまま、1以上=番号+1 */
 #define CHR ((volatile u8 *)0x800016C0)
 #define VEH ((volatile u8 *)0x800016D0)
-#define NUM REG(0x800016E0)             /* 個別で選んでいるCPU (0〜10) */
+#define COL  REG(0x800016E0)            /* 0=キャラ 1=マシン */
+#define HOLD REG(0x800016E4)            /* 押しっぱなしのフレーム数 */
 #define RACEDATA REG(0x809BC788)        /* 日本版 */
 /* キャラの重さ 0=軽 1=中 2=重。マシン番号を3で割った余りと合わせる */
 static const u8 weight[24] = {1,0,2,2,0,0,0,1,0,2,1,2,0,0,0,1,1,1,1,2,1,2,2,2};
@@ -110,47 +111,89 @@ __attribute__((noinline)) static void apply_cpu(void) {
     }
 }
 
-/* 左右で値を変える。row: 0,1=全員 2=番号 3,4=個別 */
+/* row: 0=全員、1〜11=そのCPU。選んでいる列(COL)の値を変える */
 __attribute__((noinline)) static void change_cpu(u32 row, int d) {
-    if (row == 2) { NUM = (NUM + 11 + d) % 11; return; }
-    int isMach = row == 1 || row == 4;
-    volatile u8 *tbl = isMach ? VEH : CHR;
-    int count = (isMach ? 12 : 24) + 1;
-    int one = row < 2 ? 1 : NUM + 1;
-    u8 v = (tbl[one] + count + d) % count;
-    if (row < 2)
-        for (int k = 1; k < 12; k++) tbl[k] = v;
-    else
-        tbl[one] = v;
+    volatile u8 *tbl = COL ? VEH : CHR;
+    int count = (COL ? 12 : 24) + 1;
+    u8 v = (tbl[row ? row : 1] + count + d) % count;
+    for (int k = 1; k < 12; k++)
+        if (!row || (u32)k == row) tbl[k] = v;
+}
+
+__attribute__((noinline)) static void reset_cpu(u32 row) {   /* そのままに戻す */
+    for (int k = 1; k < 12; k++)
+        if (!row || (u32)k == row) CHR[k] = VEH[k] = 0;
+}
+
+__attribute__((noinline)) static void random_cpu(void) {
+    u32 r;
+    __asm__ volatile("mftb %0" : "=r"(r));
+    for (int k = 1; k < 12; k++) {
+        r = r * 1103515245u + 12345u;
+        CHR[k] = (r >> 16) % 24 + 1;
+        VEH[k] = (r >> 8) % 12 + 1;
+    }
+}
+
+void draw(u32 dest);
+typedef void (*copy_fn)(u32, int);
+#define MARK 0x01020304u
+
+/* GXCopyDispの代わりに呼ばれる。コピーが終わるのを待ってから描く */
+static void copy_hook(u32 dest, int clear) {
+    if (!OPEN) { ((copy_fn)0x80001660)(dest, clear); return; }
+    volatile u32 *mark = (volatile u32 *)dest + 440 * 304;   /* 画面の下の方 */
+    mark[0] = MARK;
+    __asm__ volatile("dcbf 0,%0; sync" :: "r"(mark) : "memory");
+    ((copy_fn)0x80001660)(dest, clear);
+    for (int i = 0; i < 8; i++) REG(0xCC008000) = 0;          /* 命令を送り切る */
+    __asm__ volatile("sync");
+    u32 t0, t;
+    __asm__ volatile("mftb %0" : "=r"(t0));
+    do {
+        __asm__ volatile("dcbf 0,%0; sync" :: "r"(mark) : "memory");
+        __asm__ volatile("mftb %0" : "=r"(t));
+    } while (mark[0] == MARK && t - t0 < 600000);             /* 最大約10ms */
+    draw(dest);
 }
 
 void frame(u32 hook) {
     if (MAGIC != 0x4D454E55) {
         OPEN = PREV = CAT = SUB = ON = LASTFB = REAL = 0;
-        NUM = 0;
+        COL = HOLD = 0;
         for (int i = 0; i < 12; i++) CHR[i] = VEH[i] = 0;
         MAGIC = 0x4D454E55;
     }
     hook_kpad();
     u32 pad = (REG(KPADREAD) >> 26) == 18 ? REAL : *(volatile u16 *)0x80345162;
     u32 down = pad & ~PREV;
+    /* 十字キーは押しっぱなしで連続移動 */
+    HOLD = (!down && (pad & 0x000F) && (pad & 0x000F) == (PREV & 0x000F)) ? HOLD + 1 : 0;
+    if (HOLD > 20 && !(HOLD & 3)) down |= pad & 0x000F;
     PREV = pad;
     if (down & 0x1000) OPEN = !OPEN;                              /* - */
     if (OPEN) {
         int step = (down & 0x0004) ? 1 : (down & 0x0008) ? -1 : 0;   /* 下 / 上 */
-        if (!SUB) {
-            CAT = (CAT + CATS + step) % CATS;
-            if (down & 0x0800) SUB = 1;                               /* A */
+        if (!SUB) {                                                   /* タブ選択 */
+            if (down & 0x0002) CAT = (CAT + 1) % CATS;                /* 右 */
+            if (down & 0x0001) CAT = (CAT + CATS - 1) % CATS;         /* 左 */
+            if (down & 0x0804) SUB = 1;                               /* A / 下 */
+        } else if (step < 0 && SUB == 1) {
+            SUB = 0;                                                  /* 一番上で上 */
         } else {
             u32 n = sizes[CAT];
-            SUB = (SUB - 1 + n + 1 + step) % (n + 1) + 1;
+            u32 rows = n;
+            SUB = (SUB - 1 + rows + step) % rows + 1;
             int d = (down & 0x0002) ? 1 : (down & 0x0001) ? -1 : 0;  /* 右 / 左 */
             if (down & 0x0800) {
-                if (SUB - 1 == n) SUB = 0;                            /* もどる */
-                else if (CAT == CPUCAT) d = 1;
+                if (CAT == CPUCAT) COL ^= 1;
                 else toggle(items[CAT][SUB - 1]);
             }
-            if (d && CAT == CPUCAT && SUB && SUB - 1 < n) change_cpu(SUB - 1, d);
+            if (CAT == CPUCAT && SUB) {
+                if (d) change_cpu(SUB - 1, d);
+                if (down & 0x0200) reset_cpu(SUB - 1);                /* 1 */
+                if (down & 0x0010) random_cpu();                      /* + */
+            }
             if (down & 0x0400) SUB = 0;                               /* B */
         }
     }
@@ -161,7 +204,8 @@ void frame(u32 hook) {
         REG(0x80001664) = branch(0x80001664, 0x8016FB5C);
         sync_code(0x80001660);
         sync_code(0x80001664);
-        REG(0x8016FB58) = branch(0x8016FB58, hook);
+        REG(0x8016FB58) = branch(0x8016FB58, (u32)copy_hook);
+        (void)hook;
         sync_code(0x8016FB58);
     }
 }
@@ -301,8 +345,8 @@ __attribute__((noinline)) static void box(volatile u16 *fb, int x, int y, int w,
     rect(fb, x, y, 2, h, c);
     rect(fb, x + w - 2, y, 2, h, c);
 }
-__attribute__((noinline)) static void text(volatile u16 *fb, int at, int x0, int y0) {
-    for (const u8 *s = str + at; *s; s++) {
+__attribute__((noinline)) static void textn(volatile u16 *fb, int at, int x0, int y0, int max) {
+    for (const u8 *s = str + at; *s && max--; s++) {
         if (*s == 255) { x0 += 8; continue; }
         const u8 *g = font[*s - 1];
         for (int y = 0; y < 16; y++)
@@ -314,56 +358,76 @@ __attribute__((noinline)) static void text(volatile u16 *fb, int at, int x0, int
     }
 }
 
-void draw(u32 dest) {
-    u32 last = LASTFB;
-    LASTFB = dest;
-    if (!OPEN || !last) return;
-    volatile u16 *fb = (volatile u16 *)last;
-    const int top = 110;
-    u32 cat = CAT, sub = SUB;
+static void text(volatile u16 *fb, int at, int x0, int y0) {
+    textn(fb, at, x0, y0, 99);
+}
 
-    rect(fb, 36, top - 4, 112, CATS * 20 + 8, BG);
-    for (u32 i = 0; i < CATS; i++) {
-        text(fb, cat_s[i], 48, top + i * 20 + 2);
-        if (i == cat) box(fb, 40, top + i * 20, 104, 20, sub ? LINE : WHITE);
+#define ACCENT 0x60C0A0
+#define SELECT 0x40A890
+
+/* 背景を暗くして透けさせる */
+__attribute__((noinline)) static void shade(volatile u16 *fb, int x0, int y0, int w, int h) {
+    for (int y = y0; y < y0 + h; y++)
+        for (int x = x0; x < x0 + w; x += 2) {
+            volatile u32 *p = (volatile u32 *)&fb[y * 608 + x];
+            *p = ((*p >> 1) & 0x7F7F7F7F) + 0x00400040;
+        }
+}
+
+__attribute__((noinline)) static void cpu_page(volatile u16 *fb, int top, u32 sub) {
+    text(fb, cpu_s[2], 48, top);
+    text(fb, cpu_s[3], 168, top);
+    text(fb, cpu_s[4], 320, top);
+    for (int row = 0; row < 12; row++) {
+        int y = top + (row + 1) * 20;
+        if ((u32)row == sub - 1) {
+            rect(fb, 40, y, 432, 20, SELECT);
+            box(fb, COL ? 312 : 160, y, 144, 20, WHITE);
+        }
+        if (row) text(fb, num_s[row - 1], 64, y + 2);
+        else textn(fb, cpu_s[0], 48, y + 2, 2);                  /* 全員 */
+        for (int col = 0; col < 2; col++) {
+            volatile u8 *tbl = col ? VEH : CHR;
+            u8 v = tbl[row ? row : 1];
+            int mixed = 0;
+            if (!row)
+                for (int k = 2; k < 12; k++) if (tbl[k] != v) mixed = 1;
+            text(fb, mixed ? S_MIXED : !v ? S_KEEP : col ? mach_s[v - 1] : chara_s[v - 1],
+                 col ? 320 : 168, y + 2);
+        }
     }
+}
 
-    if (sub) {
-        int n = sizes[cat];
-        int w = cat == CPUCAT ? 280 : 176;
-        rect(fb, 156, top - 4, w, (n + 1) * 20 + 8, BG);
-        for (int i = 0; i <= n; i++) {
-            int y = top + i * 20;
-            if (i == n) {
-                text(fb, S_BACK, 168, y + 2);
-            } else if (cat == CPUCAT) {
-                u32 num = NUM;
-                text(fb, cpu_s[i], 168, y + 2);
-                if (i == 2) {
-                    text(fb, num_s[num], 272, y + 2);
-                } else {
-                    int isMach = i == 1 || i == 4;
-                    volatile u8 *tbl = isMach ? VEH : CHR;
-                    u8 v = tbl[i < 2 ? 1 : num + 1];
-                    int mixed = 0;
-                    if (i < 2)
-                        for (int k = 2; k < 12; k++) if (tbl[k] != v) mixed = 1;
-                    text(fb, mixed ? S_MIXED : !v ? S_KEEP : isMach ? mach_s[v - 1] : chara_s[v - 1], 272, y + 2);
-                }
-            } else {
-                u32 item = items[cat][i];
-                text(fb, item_s[item], 168, y + 2);
-                box(fb, 308, y + 2, 18, 16, WHITE);
-                if ((ON >> item) & 1) rect(fb, 312, y + 6, 10, 8, WHITE);
-            }
-            if ((u32)i == sub - 1) box(fb, 160, y, cat == CPUCAT ? 272 : 146, 20, WHITE);
+void draw(u32 dest) {
+    if (!OPEN) return;
+    volatile u16 *fb = (volatile u16 *)dest;
+    u32 cat = CAT, sub = SUB;
+    int h = cat == CPUCAT ? 13 * 20 : sizes[cat] * 22;
+
+    shade(fb, 40, 94, 432, h + 36);
+    rect(fb, 40, 70, 432, 24, ACCENT);                           /* タイトルバー */
+    text(fb, S_FOOT, 48, 74);
+    for (u32 i = 0; i < CATS; i++) {                             /* タブ */
+        int x = 40 + i * 108;
+        if (i == cat) rect(fb, x, 94, 108, 22, sub ? SELECT : ACCENT);
+        text(fb, cat_s[i], x + 16, 97);
+    }
+    rect(fb, 40, 116, 432, 2, ACCENT);
+
+    if (cat == CPUCAT) {
+        cpu_page(fb, 124, sub);
+    } else {
+        for (int i = 0; i < sizes[cat]; i++) {
+            int y = 124 + i * 22;
+            u32 item = items[cat][i];
+            if ((u32)i == sub - 1) rect(fb, 40, y, 432, 22, SELECT);
+            box(fb, 48, y + 3, 18, 16, WHITE);
+            if ((ON >> item) & 1) rect(fb, 52, y + 7, 10, 8, ACCENT);
+            text(fb, item_s[item], 76, y + 3);
         }
     }
 
-    rect(fb, 236, 396, 136, 22, BG);
-    text(fb, S_FOOT, 248, 399);
-
-    for (int y = top - 4; y < 420; y++)
-        for (int x = 32; x < 448; x += 16)
+    for (int y = 70; y < 420; y++)
+        for (int x = 32; x < 480; x += 16)
             __asm__ volatile("dcbf 0,%0" :: "r"(&fb[y * 608 + x]) : "memory");
 }
