@@ -8,7 +8,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc-powerpc-linux-gnu
       - run: |
           CC=powerpc-linux-gnu-gcc
-          F="-mcpu=750 -msoft-float -mbig -mno-sdata -mmultiple -ffreestanding -fno-pie -fno-builtin -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -O2"
+          F="-mcpu=750 -msoft-float -mbig -mno-sdata -mmultiple -ffreestanding -fno-pie -fno-builtin -fno-tree-loop-distribute-patterns -fno-asynchronous-unwind-tables -Os"
           $CC $F -c start.s -o start.o
           $CC $F -c menu.c -o menu.o
           cat > link.ld <<'LD'
@@ -19,7 +19,7 @@ jobs:
             /DISCARD/ : { *(.eh_frame) *(.comment) *(.note*) *(.gnu.attributes) }
           }
           LD
-          $CC -nostdlib -static -no-pie -Wl,--build-id=none -T link.ld start.o menu.o -o mod.elf
+          $CC -nostdlib -static -no-pie -Wl,--build-id=none -T link.ld start.o menu.o -lgcc -o mod.elf
           powerpc-linux-gnu-objcopy -O binary mod.elf code.bin
           python3 pack.py
       - uses: actions/upload-artifact@v4
